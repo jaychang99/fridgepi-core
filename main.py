@@ -1,7 +1,22 @@
 import cv2
 import time
 from ultralytics import YOLO
-from gpiozero import Button
+import sys
+try:
+    if sys.platform != "linux":
+        raise ImportError("Force mock on non-Linux")
+    from gpiozero import Button
+except ImportError:
+    print("[WARNING] Not on Pi or gpiozero not found. Using mock Button.")
+    class Button:
+        def __init__(self, pin):
+            self.pin = pin
+            
+        def wait_for_release(self):
+            input("\n[MOCK SENSOR] Press ENTER to simulate door OPEN...")
+            
+        def wait_for_press(self):
+            input("\n[MOCK SENSOR] Press ENTER to simulate door CLOSE...")
 
 # 1. Initialize YOLOv8 nano model
 # It will automatically download yolov8n.pt on the first run
@@ -23,32 +38,81 @@ def get_detected_items(frame):
             items.add(model.names[int(c)]) # e.g., 'apple', 'bottle'
     return items
 
+def mac_live_preview_wait(event_type, cap, model):
+    target_key = ord('o') if event_type == "open" else ord('c')
+    prompt = "'o' to OPEN door" if event_type == "open" else "'c' to CLOSE door"
+    print(f"\n[MAC LIVE] Press {prompt} in the video window (or 'q' to quit).")
+    while True:
+        ret, frame = cap.read()
+        if ret:
+            res = model(frame, imgsz=320, verbose=False)
+            cv2.imshow('FridgePi (Mac Live)', res[0].plot())
+        key = cv2.waitKey(1) & 0xFF
+        if key == target_key:
+            break
+        elif key == ord('q'):
+            sys.exit(0)
+
+def mac_live_preview_sleep(duration, cap, model):
+    start = time.time()
+    while time.time() - start < duration:
+        ret, frame = cap.read()
+        if ret:
+            res = model(frame, imgsz=320, verbose=False)
+            cv2.imshow('FridgePi (Mac Live)', res[0].plot())
+        cv2.waitKey(1)
+
 def main():
     # 3. Initialize Webcam
     cap = cv2.VideoCapture(0)
-    cap.set(cv2.CAP_PROP_FPS, 6) # Request 6 FPS from the camera
+    
+    if sys.platform != "darwin":
+        cap.set(cv2.CAP_PROP_FPS, 6) # Request 6 FPS from the camera
+    
+    if not cap.isOpened():
+        print("[ERROR] Cannot open webcam. Check macOS Privacy Settings > Camera, or try VideoCapture(1).")
+        sys.exit(1)
+        
+    # Grab a few dummy frames to "wake up" the camera (critical for Mac webcams)
+    for _ in range(5):
+        cap.read()
 
     print("System initialized. Waiting for the door to open (disconnect wire)...")
 
     while True:
         # Wait until the wire is removed from GND (Door Opens)
-        door_sensor.wait_for_release()
+        if sys.platform == "darwin":
+            mac_live_preview_wait("open", cap, model)
+        else:
+            door_sensor.wait_for_release()
+            
         print("\n[EVENT] Door opened! Capturing 'Before' state...")
         
         # Give camera sensor a moment to adjust to the fridge light
-        time.sleep(0.5)
+        if sys.platform == "darwin":
+            mac_live_preview_sleep(0.5, cap, model)
+        else:
+            time.sleep(0.5)
+
         ret, frame = cap.read()
         if not ret:
-            print("Failed to grab frame.")
+            print("Failed to grab frame. (Hint: Please check Mac System Settings > Privacy > Camera)")
             continue
 
         items_before = get_detected_items(frame)
         print(f"Items inside BEFORE: {items_before}")
 
         # Wait until the wire is connected to GND again (Door Closes)
-        door_sensor.wait_for_press()
+        if sys.platform == "darwin":
+            mac_live_preview_wait("close", cap, model)
+        else:
+            door_sensor.wait_for_press()
+            
         print("[EVENT] Door closed. Waiting 5 seconds before final capture...")
-        time.sleep(5)
+        if sys.platform == "darwin":
+            mac_live_preview_sleep(5, cap, model)
+        else:
+            time.sleep(5)
 
         ret, frame = cap.read()
         if not ret:
