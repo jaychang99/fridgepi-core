@@ -1,0 +1,18 @@
+# Virtual Environments
+.venv/
+venv/
+env/
+
+# Python Cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Mac OS specific (since you use a MacBook)
+.DS_Store
+
+# Images generated from the YOLO testing
+*.jpg
+*.jpeg
+*.png
